@@ -2,8 +2,9 @@ param([switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
 $taskRoot = $PSScriptRoot
 $taskRust = @('rust\bin\agent-meter.exe', 'rust\target\release\agent-meter.exe') | ForEach-Object { Join-Path $taskRoot $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-$taskBackend = if ($env:AGENT_METER_BACKEND) { $env:AGENT_METER_BACKEND } else { 'auto' }
-if ($taskBackend -eq 'auto') { $taskBackend = if ($taskRust) { 'rust' } else { 'node' } }
+# Node is the default, even when a Rust build exists: the Rust backend is a preview that lacks the Claude
+# desktop connection, and the widgets restart the service through this script without anyone noticing.
+$taskBackend = if ($env:AGENT_METER_BACKEND) { $env:AGENT_METER_BACKEND } else { 'node' }
 if ($taskBackend -eq 'rust') {
   if (-not $taskRust) { throw 'Build Rust with cargo build --release --manifest-path rust/Cargo.toml.' }
   $taskExecutable = $taskRust
@@ -15,7 +16,7 @@ if ($taskBackend -eq 'rust') {
   }
   if (-not (Test-Path -LiteralPath $taskExecutable)) { throw 'Node.js 22 or newer is required.' }
   $taskArguments = @(('"' + (Join-Path $taskRoot 'server.mjs') + '"'))
-} else { throw 'AGENT_METER_BACKEND must be auto, rust, or node.' }
+} else { throw 'AGENT_METER_BACKEND must be node or rust.' }
 $taskPort = if ($env:PORT) { $env:PORT } else { '4318' }
 $taskUrl = "http://127.0.0.1:$taskPort"
 function Test-TaskBackend($health) {
@@ -24,7 +25,7 @@ function Test-TaskBackend($health) {
 $taskHealth = $null
 try { $taskHealth = Invoke-RestMethod -Uri "$taskUrl/api/health" -TimeoutSec 2 } catch {}
 $taskHealthy = Test-TaskBackend $taskHealth
-if ($taskHealth.ok -and -not $taskHealthy) { throw "A different Agent Meter backend is using port $taskPort. Set PORT to run alongside it." }
+if ($taskHealth.ok -and -not $taskHealthy) { throw "A different Agent Meter backend is using port $taskPort. Stop it with stop.ps1 first, or set PORT to run both." }
 if (-not $taskHealthy) {
   $taskData = Join-Path $taskRoot '.data'
   New-Item -ItemType Directory -Force -Path $taskData | Out-Null

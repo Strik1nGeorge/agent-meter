@@ -2,18 +2,20 @@
 # Starts the local service in the background, unless it is already running, and opens the dashboard.
 # The macOS / Linux counterpart of start.ps1; --no-browser skips the browser (the Mac widget uses it).
 # Set PORT for another port and NODE to pick the Node.js binary.
+# AGENT_METER_BACKEND=rust runs the Rust preview instead of Node. Node stays the default even when a Rust build
+# exists: the preview lacks the Claude desktop connection, and the Mac widget restarts the service through
+# this script without anyone noticing.
 set -eu
 root=$(cd "$(dirname "$0")" && pwd)
 cd "$root"
 port=${PORT:-4318}
 url="http://127.0.0.1:$port"
-backend=${AGENT_METER_BACKEND:-auto}
+backend=${AGENT_METER_BACKEND:-node}
 rust_bin="$root/rust/bin/agent-meter"
 [ -x "$rust_bin" ] || rust_bin="$root/rust/target/release/agent-meter"
 case "$backend" in
-  auto) if [ -x "$rust_bin" ]; then backend=rust; else backend=node; fi ;;
   rust|node) ;;
-  *) echo "AGENT_METER_BACKEND must be auto, rust, or node." >&2; exit 1 ;;
+  *) echo "AGENT_METER_BACKEND must be node or rust." >&2; exit 1 ;;
 esac
 
 if [ "$backend" = rust ]; then
@@ -21,7 +23,7 @@ if [ "$backend" = rust ]; then
   service=$rust_bin
   argument=serve
 else
-  # Finder gives apps a minimal PATH. Keep the existing Node discovery for the fallback backend.
+  # Apps started from Finder get a minimal PATH, so look where Node.js installers usually put it.
   node_bin=${NODE:-}
   [ -n "$node_bin" ] || node_bin=$(command -v node 2>/dev/null || true)
   if [ -z "$node_bin" ]; then
@@ -30,6 +32,9 @@ else
     done
   fi
   if [ -z "$node_bin" ]; then
+    # Then ask an interactive login shell, which reads the profile files where version managers such as fnm,
+    # asdf and mise put Node.js on the PATH. It runs in the background, given five seconds, so a profile that
+    # waits for input can't hold up startup.
     found=$(mktemp "${TMPDIR:-/tmp}/agent-meter.XXXXXX")
     "${SHELL:-/bin/zsh}" -ilc 'command -v node' >"$found" 2>/dev/null </dev/null &
     shell_pid=$!
@@ -54,7 +59,7 @@ healthy() { matches_backend "$(read_health || true)"; }
 
 if ! healthy; then
   case "$(read_health || true)" in
-    *'"ok":true'*) echo "A different Agent Meter backend is using port $port. Set PORT to run alongside it." >&2; exit 1 ;;
+    *'"ok":true'*) echo "A different Agent Meter backend is using port $port. Stop it with stop.sh first, or set PORT to run both." >&2; exit 1 ;;
   esac
   mkdir -p .data
   PORT=$port nohup "$service" "$argument" >.data/server.log 2>.data/server-error.log &

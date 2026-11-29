@@ -65,11 +65,23 @@ The widget starts the local service by itself, so you don't need to run the star
 
 The dashboard's top-right corner switches language (EN / 中), switches appearance (system / light / dark) and opens a compact window (whether it stays on top is up to your OS/browser). The language follows your browser until you pick one, and the choice is saved; status text sent by the local service is translated too.
 
-## Rust Backend Preview
+## Rust backend preview
 
-Run `cargo build --release --locked --manifest-path rust/Cargo.toml` from the project root. The launchers prefer the built Rust backend; set `AGENT_METER_BACKEND=node` to use the original service, or `AGENT_METER_BACKEND=rust` to require the native binary. The dashboard and widgets are shared. Rust reads the logs without changing them and keeps its own index under `.data/rust/`. The CLI status line is supported; the opt-in Claude desktop account connection still requires Node. See the [Chinese preview notes](README.zh-CN.md#rust-后台试用) for side-by-side setup.
+`rust/` holds the same local service written in Rust. It runs the same dashboard and the macOS and Windows widgets, and needs no Node.js at run time. It's still a preview: the launchers use Node by default, building Rust doesn't switch anything, and Rust runs only when `AGENT_METER_BACKEND=rust` is set.
 
-The original `/api/snapshot` still returns per-request usage records. The dashboard explicitly requests `/api/snapshot?view=summary` for daily aggregates. The native backend does not use Claude Desktop login credentials and reports that connection as unsupported.
+Stop the running service with `stop.ps1` or `stop.sh` first, then build and start it:
+
+```sh
+cargo build --release --locked --manifest-path rust/Cargo.toml
+AGENT_METER_BACKEND=rust ./start.sh
+```
+
+On Windows, run the same `cargo build`, then `$env:AGENT_METER_BACKEND = 'rust'; .\start.ps1`. When a widget restarts the service, it uses the environment the widget itself started with, and goes back to Node if the variable isn't there; on Windows, set it as a user environment variable and reopen the widget. To go back to Node, stop the service and start it without the variable. To compare the two side by side, give one of them another `PORT` (see [Settings](#settings) for pointing a widget at another port). The dashboard files are compiled into the Rust binary, so run `cargo build` again after `git pull` to get dashboard updates.
+
+- **What's missing compared with Node:** the Claude desktop account connection (see below), so Claude quota doesn't show if you only use the Claude desktop app. The Claude Code CLI status line still works.
+- Rust reads Codex and Claude Code sessions incrementally, and keeps the Codex App Server quota with its fallback to session snapshots. `/api/snapshot` still returns the same per-request usage records as Node; the dashboard asks `/api/snapshot?view=summary` for totals by session, day, model and reasoning effort, and the widgets fetch only quotas and activity.
+- Rust keeps its data in `.data/rust/`: statistics, session metadata and index cursors, never raw messages or credentials. `AGENT_HUD_DATA_DIR` picks another folder. The two backends don't share data: quota history doesn't carry over between them, and going back to Node needs no migration.
+- The dashboard's *Data sources* page installs the Rust status line for the Claude CLI. It won't replace a status line that's already set, Node's included, so remove that one first. To remove the Rust status line, run `claude-disconnect` with the same binary (pass the same data folder if you gave one when connecting). Rust doesn't read the Claude desktop app's credentials and reports `desktopConnection.status` as `unsupported`. The desktop connection is only in the Node backend; it uses the desktop app's internal interface, which isn't an [authentication method Anthropic supports for third parties](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
 
 ## Updating, stopping and uninstalling
 
@@ -168,7 +180,7 @@ Building needs Apple's command line tools with Swift 5.9 or newer, which `xcode-
 
 ### Desktop account connection
 
-This section describes the legacy Node backend only. The Rust backend does not access Claude Desktop credentials.
+This applies to the Node backend, the default. The Rust preview doesn't read the Claude desktop app's credentials.
 
 The desktop account channel is off by default. It works on Windows and macOS. It reads the current user's encrypted Claude OAuth cache in memory only, matches the current account and its single organization, and sends a GET to the fixed address `https://api.anthropic.com/api/oauth/usage`. This quota is shared by the desktop app, web and CLI of the same account; it doesn't depend on status-line callbacks and makes no model requests.
 
@@ -213,6 +225,7 @@ Agent Meter has no settings file. These environment variables change its default
 | `AGENT_HUD_DISABLE_RPC` | not set | `1` uses only the quota snapshots in Codex's logs. |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's folder: sessions are read from `projects` inside it, and the status-line bridge edits its `settings.json`. |
 | `NODE` | found automatically | The Node.js binary `start.sh` runs the service with. |
+| `AGENT_METER_BACKEND` | `node` | `rust` runs the [Rust backend preview](#rust-backend-preview) instead, once it's built. |
 | `AGENT_HUD_DATA_DIR` | `.data` in the project | Mainly for tests: where the service and the status-line script keep their data. Both must see the same value, and the widgets keep using `.data`. |
 
 The widgets look for the service at `http://127.0.0.1:4318`. To use another port, start a widget with the service's address, and it will start the service on that port too:

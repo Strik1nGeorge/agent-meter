@@ -67,18 +67,21 @@
 
 ## Rust 后台试用
 
-这个分支保留 Node 服务作回退，也可以用 Rust 可执行文件运行完整面板和现有的 macOS / Windows 小组件。两端共用后台源码，分别编译；编译后的服务和 Claude CLI 桥接都不需要 Node.js。
+`rust/` 里是用 Rust 写的同一个本地服务，可以运行同一个面板和 macOS / Windows 小组件，运行时不需要 Node.js。它还是试验版：启动脚本默认用 Node，编译出 Rust 也不会自动切换，只有设置了 `AGENT_METER_BACKEND=rust` 才会用它。
+
+先用 `stop.ps1` 或 `stop.sh` 停掉正在运行的服务，再编译并启动：
 
 ```sh
 cargo build --release --locked --manifest-path rust/Cargo.toml
-PORT=4320 ./start.sh
+AGENT_METER_BACKEND=rust ./start.sh
 ```
 
-Windows 下执行同一条 `cargo build`，再运行 `$env:PORT = '4320'; .\start.ps1`。启动脚本优先使用已构建的 Rust 后台；设置 `AGENT_METER_BACKEND=node` 可回退，设置 `AGENT_METER_BACKEND=rust` 则要求 Rust 二进制存在。每个工作目录用一份 PID 文件；想并行对比两版，请用不同工作目录和端口。小组件仍可通过下面的 `--url` / Windows 地址参数指定对应端口。
+Windows 下执行同一条 `cargo build`，再运行 `$env:AGENT_METER_BACKEND = 'rust'; .\start.ps1`。小组件自动重启服务时，用的是小组件自己启动时的环境变量，那里没有这个设置就会回到 Node；Windows 上可以把它设成用户环境变量，再重新打开小组件。想换回 Node，停止服务后不带这个设置重新启动即可。也可以给其中一个设置不同的 `PORT`，让两个后台同时运行来对比（小组件换端口的方法见[设置](#设置)）。面板文件编译在 Rust 程序里，`git pull` 之后要重新运行 `cargo build` 才能用上新面板。
 
+- **和 Node 版的差别：** Rust 不支持 Claude 桌面账户连接（见下文），所以只用 Claude 桌面版的话看不到 Claude 额度；Claude Code 命令行的状态栏桥接仍然可用。
 - Rust 会增量读取 Codex / Claude Code 会话，保留 Codex App Server 额度和会话快照回退。`/api/snapshot` 保留和 Node 一样的逐请求用量记录；网页用 `/api/snapshot?view=summary` 按会话、日、模型和思考力度取汇总，小组件只取额度与活跃度。
-- Rust 的 `.data/rust/` 只缓存统计字段、会话元数据和索引游标，不保存原始消息或登录凭据。可用 `AGENT_HUD_DATA_DIR` 单独指定目录。切换回 Node 不需要迁移数据。
-- Claude CLI 可通过面板的「数据接入」安装 Rust 状态栏；原有自定义状态栏不会被覆盖。要移除，使用同一二进制执行 `claude-disconnect`（若接入时显式指定数据目录，传入同一目录）。Rust 不读取 Claude 桌面应用的登录凭据；`desktopConnection.status` 报告 `unsupported`。历史桌面连接实现留在 Node 后台，它使用桌面应用内部接口，不是 [Anthropic 面向第三方支持的认证方式](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)。
+- Rust 的数据放在 `.data/rust/`，只缓存统计字段、会话元数据和索引游标，不保存原始消息或登录凭据；可用 `AGENT_HUD_DATA_DIR` 单独指定目录。两个后台的数据互不相通：额度历史不会在两者之间延续，切换回 Node 也不需要迁移数据。
+- Claude CLI 可通过面板的「数据接入」安装 Rust 状态栏。已有的状态栏（包括 Node 版的）不会被覆盖，需要先移除。要移除 Rust 状态栏，用同一个程序执行 `claude-disconnect`（若接入时显式指定了数据目录，传入同一目录）。Rust 不读取 Claude 桌面应用的登录凭据，`desktopConnection.status` 报告 `unsupported`。桌面连接只在 Node 后台提供，它使用桌面应用内部接口，不是 [Anthropic 面向第三方支持的认证方式](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)。
 
 ## 更新、停止与卸载
 
@@ -177,7 +180,7 @@ Mac 版小组件是 `macos/` 目录下的原生应用（Swift，基于 AppKit �
 
 ### 桌面账户连接
 
-本节仅描述旧版 Node 后台。Rust 后台不读取 Claude 桌面应用的登录凭据。
+本节适用于默认的 Node 后台。Rust 试用版不读取 Claude 桌面应用的登录凭据。
 
 桌面版账户读取通道默认关闭，支持 Windows 与 macOS。它仅在内存中读取当前用户的 Claude 加密 OAuth 缓存，匹配当前账户和唯一组织，并向固定地址 `https://api.anthropic.com/api/oauth/usage` 发送 GET。此额度由同一账户的桌面版、网页版和 CLI 共享，不依赖状态栏回调，也不发起模型请求。
 
@@ -222,6 +225,7 @@ Agent Meter 没有配置文件，下面的环境变量用来改变默认值。�
 | `AGENT_HUD_DISABLE_RPC` | 未设置 | 设为 `1` 时只用 Codex 日志里的额度快照。 |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code 目录：会话从其中的 `projects` 读取，终端状态栏桥接修改其中的 `settings.json`。 |
 | `NODE` | 自动查找 | `start.sh` 用来运行服务的 Node.js。 |
+| `AGENT_METER_BACKEND` | `node` | 设为 `rust` 时改用 [Rust 后台试用版](#rust-后台试用)（需先编译）。 |
 | `AGENT_HUD_DATA_DIR` | 项目内的 `.data` | 主要供测试使用：服务和状态栏脚本保存数据的位置。两者必须设成同一个值；小组件仍使用 `.data`。 |
 
 小组件默认连接 `http://127.0.0.1:4318`。换用其他端口时，启动小组件时带上服务地址，它也会在该端口上启动服务：
